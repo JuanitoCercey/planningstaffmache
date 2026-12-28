@@ -52,7 +52,7 @@ const anciens={},cases={},attente={},files={},echecs=new Set();
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 const hm=i=>String(Math.floor(i/2)%24).padStart(2,"0")+":"+(i%2?"30":"00");
 const fmt=h=>h?Math.floor(h/2)+" h"+(h%2?" 30":""):"–";
-function duree(c){if(!c||c.d===""||c.f===""||c.d==null||c.f==null)return 0;return(Number(c.f)-Number(c.d)+48)%48}
+function duree(c){if(!c||c.d===""||c.f===""||c.d==null||c.f==null)return 0;return Math.max(0,(Number(c.f)-Number(c.d)+48)%48-1)}
 function semaines(){
  const d=new Date(an,m,1);d.setDate(d.getDate()-((d.getDay()+5)%7));
  const out=[];
