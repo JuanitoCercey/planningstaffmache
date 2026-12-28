@@ -43,7 +43,7 @@ const JOURS=["Mardi","Mercredi","Jeudi","Vendredi","Samedi"];
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
 const now=new Date();
-let an=now.getFullYear(),m=now.getMonth(),noms=["Serveur 1","Serveur 2","Serveur 3"],db=null,subs=[],attendus=new Set(),gen=0;
+let an=now.getFullYear(),m=now.getMonth(),noms=["Jean","Camille","Matt-Téo"],db=null,subs=[],attendus=new Set(),gen=0;
 // anciens = saisies de la version précédente ; cases = un document par créneau ; attente = saisies pas encore confirmées
 const anciens={},cases={},attente={},files={},echecs=new Set();
 const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
