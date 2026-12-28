@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Planning de salle</title>
+<meta name="claude:search" content="Planning mensuel d’une équipe de salle de trois personnes, du mardi au samedi. On saisit les horaires par demi-heure et les heures sont totalisées par jour et par semaine.">
+<style>
+:root{--bg:#eef1f0;--card:#fff;--ink:#17302b;--mute:#5d716c;--line:#c9d4d1;--head:#1f4d43;--on:#fff;--tot:#f6e9c8;--warn:#b3261e;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#101917;--card:#18231f;--ink:#e4eeeb;--mute:#93a8a2;--line:#32433e;--head:#2b5f53;--tot:#3d351f;--warn:#ff8a80;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#101917;--card:#18231f;--ink:#e4eeeb;--mute:#93a8a2;--line:#32433e;--head:#2b5f53;--tot:#3d351f;--warn:#ff8a80;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,sans-serif}
+h1{margin:0 0 10px;font-size:22px}h2{font-size:16px;margin:22px 0 6px}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+button,select,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:5px;padding:5px 8px}
+button[aria-pressed=true]{background:var(--head);color:var(--on);border-color:var(--head)}
+#etat{color:var(--mute);position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding:6px 0;font-weight:600}
+.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border:1px solid var(--line);padding:4px;text-align:center;min-width:64px}
+th:first-child{position:sticky;left:0;background:var(--card);color:var(--ink);text-align:left;min-width:56px}
+thead th{background:var(--head);color:var(--on)}
+.j{border-left:3px solid var(--head)}
+td select{display:block;width:100%;padding:3px 1px;margin:2px 0;font-size:13px}
+.hors{opacity:.45}.vide{color:var(--mute)}
+.incomplet select{border-color:var(--warn)}
+tr.tot td,tr.tot th:first-child{background:var(--tot);font-weight:600}
+</style></head><body>
+<h1>Planning de salle</h1>
+<div class="bar"><button id="moins" aria-label="Année précédente">‹</button><strong id="an"></strong><button id="plus" aria-label="Année suivante">›</button></div>
+<div class="bar" id="mois"></div>
+<div class="bar"><button id="pdf">⬇ Télécharger le PDF du mois</button></div>
+<div class="bar">Équipe : <input id="n0" aria-label="Nom 1" size="10"><input id="n1" aria-label="Nom 2" size="10"><input id="n2" aria-label="Nom 3" size="10"></div>
+<div id="etat" role="status">Chargement…</div>
+<main id="feuille"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script>
+// ===== RÉGLAGES MODIFIABLES =====
+// Jours avec service du midi : 0 = mardi, 1 = mercredi, 2 = jeudi, 3 = vendredi, 4 = samedi
+const JOURS_MIDI=[2,3];
+// Horaires proposés, en demi-heures depuis minuit : heure x 2 (20 = 10:00, 54 = 03:00 le lendemain)
+const PLAGE={midi:[20,36],soir:[28,54]};
+// ================================
+const MOIS="Janvier Février Mars Avril Mai Juin Juillet Août Septembre Octobre Novembre Décembre".split(" ");
+const JOURS=["Mardi","Mercredi","Jeudi","Vendredi","Samedi"];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+const now=new Date();
+let an=now.getFullYear(),m=now.getMonth(),noms=["Serveur 1","Serveur 2","Serveur 3"],db=null,subs=[],attendus=new Set(),gen=0;
+// anciens = saisies de la version précédente ; cases = un document par créneau ; attente = saisies pas encore confirmées
+const anciens={},cases={},attente={},files={},echecs=new Set();
+const iso=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const hm=i=>String(Math.floor(i/2)%24).padStart(2,"0")+":"+(i%2?"30":"00");
+const fmt=h=>h?Math.floor(h/2)+" h"+(h%2?" 30":""):"–";
+function duree(c){if(!c||c.d===""||c.f===""||c.d==null||c.f==null)return 0;return(Number(c.f)-Number(c.d)+48)%48}
+function semaines(){
+ const d=new Date(an,m,1);d.setDate(d.getDate()-((d.getDay()+5)%7));
+ const out=[];
+ for(;d<=new Date(an,m+1,0);d.setDate(d.getDate()+7)){
+  const w=JOURS.map((_,i)=>{const x=new Date(d);x.setDate(x.getDate()+i);return x});
+  if(w.some(x=>x.getMonth()===m))out.push(w);
+ }
+ return out;
+}
+// Horaire du soir prérempli (32 = 16:00, 47 = 23:30)
+const DEFAUT_SOIR={d:"32",f:"47"};
+const val=k=>attente[k]||cases[k]||anciens[k]||(k.includes("_soir_")?DEFAUT_SOIR:{d:"",f:""});
+function choix(k,s,label,c){
+ let h='<select data-key="'+k+'" data-k="'+c+'" aria-label="'+esc(label)+(c==="d"?" début":" fin")+'"><option value="">'+(c==="d"?"Début":"Fin")+"</option>";
+ for(let i=PLAGE[s][0];i<=PLAGE[s][1];i++)h+='<option value="'+i+'">'+hm(i)+"</option>";
+ return h+"</select>";
+}
+// construit le tableau (changement de mois uniquement)
+function rendre(){
+ $("an").textContent=an;
+ $("mois").innerHTML=MOIS.map((n,i)=>'<button data-m="'+i+'" aria-pressed="'+(i===m)+'">'+n+"</button>").join("");
+ $("feuille").innerHTML=semaines().map((w,n)=>{
+  const cls=i=>w[i].getMonth()===m?"":"hors ";
+  let h="<h2>Semaine du "+w[0].toLocaleDateString("fr-FR",{day:"numeric",month:"long"})+'</h2><div class="scroll"><table><thead><tr><th></th>'+w.map((d,i)=>'<th colspan="3" class="j">'+JOURS[i]+" "+d.getDate()+"</th>").join("")+'<th colspan="3" class="j">Cumul semaine</th></tr><tr><th></th>';
+  for(let i=0;i<6;i++)h+=[0,1,2].map(p=>'<th data-nom="'+p+'"'+(p?"":' class="j"')+"></th>").join("");
+  h+="</tr></thead><tbody>";
+  const tot=(id,x)=>"<td"+x+' data-t="'+n+"-"+id+'"></td>';
+  for(const s of["midi","soir"]){
+   h+="<tr><th>"+(s==="midi"?"Midi":"Soir")+"</th>";
+   w.forEach((d,i)=>[0,1,2].forEach(p=>{
+    const j=cls(i)+(p?"":"j"),k=iso(d)+"_"+s+"_"+p;
+    h+=s==="midi"&&!JOURS_MIDI.includes(i)?'<td class="vide '+j+'">–</td>':'<td class="'+j+'">'+choix(k,s,s+" "+iso(d)+" personne "+(p+1),"d")+choix(k,s,s+" "+iso(d)+" personne "+(p+1),"f")+"</td>";
+   }));
+   h+=[0,1,2].map(p=>tot(s+p,p?"":' class="j"')).join("")+"</tr>";
+  }
+  h+='<tr class="tot"><th>Heures</th>'+w.map((d,i)=>[0,1,2].map(p=>tot(i+"p"+p,' class="'+cls(i)+(p?"":"j")+'"')).join("")).join("")+[0,1,2].map(p=>tot("s"+p,"")).join("")+"</tr>";
+  return h+"</tbody></table></div>";
+ }).join("");
+ maj();
+}
+// met à jour les valeurs sans redessiner le tableau
+function maj(){
+ const off=attendus.size>0;
+ document.querySelectorAll("select[data-key]").forEach(e=>{
+  const v=String(val(e.dataset.key)[e.dataset.k]??"");
+  if(e.value!==v)e.value=v;
+  e.disabled=off;
+  const c=val(e.dataset.key);e.parentNode.classList.toggle("incomplet",(c.d==="")!==(c.f===""));
+ });
+ document.querySelectorAll("[data-nom]").forEach(e=>e.textContent=noms[e.dataset.nom]);
+ [0,1,2].forEach(p=>{const e=$("n"+p);e.disabled=off;if(document.activeElement!==e)e.value=noms[p]});
+ semaines().forEach((w,n)=>{
+  const set=(id,x)=>{const e=document.querySelector('[data-t="'+n+"-"+id+'"]');if(e)e.textContent=fmt(x)};
+  const somme=[0,0,0],jour=w.map(()=>[0,0,0]);
+  for(const s of["midi","soir"]){
+   const t=[0,0,0];
+   w.forEach((d,i)=>[0,1,2].forEach(p=>{
+    if(s==="midi"&&!JOURS_MIDI.includes(i))return;
+    const x=duree(val(iso(d)+"_"+s+"_"+p));t[p]+=x;jour[i][p]+=x;somme[p]+=x;
+   }));
+   t.forEach((x,p)=>set(s+p,x));
+  }
+  jour.forEach((t,i)=>{t.forEach((x,p)=>set(i+"p"+p,x));set("e"+i,t[0]+t[1]+t[2])});
+  somme.forEach((x,p)=>set("s"+p,x));set("eq",somme[0]+somme[1]+somme[2]);
+ });
+}
+const local={lire(){try{return JSON.parse(localStorage.getItem("planning"))||{}}catch(e){return{}}},ecrire(){try{localStorage.setItem("planning",JSON.stringify({cases,noms}));return true}catch(e){return false}}};
+function etat(){
+ let t;
+ if(echecs.size)t="⚠ Saisie NON enregistrée. Vérifiez la connexion et vos droits, puis touchez ici pour réessayer.";
+ else if(attendus.size)t="Chargement…";
+ else if(!db)t="Enregistré sur cet appareil uniquement (non partagé).";
+ else if(Object.keys(attente).length)t="Enregistrement…";
+ else t="✓ Tout est enregistré.";
+ $("etat").textContent=t;$("etat").style.color=echecs.size?"var(--warn)":"";
+}
+const chemin=k=>k==="equipe"?"config/equipe":"plannings/"+k.slice(0,7)+"/creneaux/"+k;
+function envoyer(k){
+ echecs.delete(k);etat();
+ files[k]=(files[k]||Promise.resolve()).then(async()=>{
+  const v=attente[k];if(!v)return;
+  try{
+   await db.doc(chemin(k)).set(v);
+   if(k!=="equipe")cases[k]=v;
+   if(attente[k]===v)delete attente[k];
+  }catch(e){echecs.add(k)}
+  etat();
+ });
+}
+function saisir(k,v){
+ if(db){attente[k]=v;envoyer(k)}
+ else{if(k!=="equipe")cases[k]=v;if(!local.ecrire())echecs.add(k);else echecs.delete(k);etat()}
+ maj();
+}
+function suivre(){
+ subs.forEach(u=>u());subs=[];const g=++gen;
+ if(!db){rendre();etat();return}
+ const mois=[...new Set(semaines().flat().map(d=>iso(d).slice(0,7)))];
+ attendus=new Set(["equipe",...mois.flatMap(c=>["a"+c,"c"+c])]);
+ const recu=id=>{attendus.delete(id);maj();etat()};
+ const rate=()=>{$("etat").textContent="Chargement impossible. Rechargez la page."};
+ const ecouter=(ref,fn)=>subs.push(ref.onSnapshot(q=>{if(g===gen)fn(q)},rate));
+ mois.forEach(c=>{
+  ecouter(db.collection("plannings/"+c+"/jours"),q=>{q.docs.forEach(d=>{for(const[f,v]of Object.entries(d.data()))anciens[d.id+"_"+f]=v});recu("a"+c)});
+  ecouter(db.collection("plannings/"+c+"/creneaux"),q=>{q.docs.forEach(d=>cases[d.id]={...d.data()});recu("c"+c)});
+ });
+ ecouter(db.doc("config/equipe"),x=>{if(x.exists&&!attente.equipe)noms=[...x.data().noms];recu("equipe")});
+ rendre();etat();
+}
+$("feuille").addEventListener("change",e=>{
+ const{key,k}=e.target.dataset;
+ saisir(key,e.target.value===""?{d:"",f:""}:{...val(key),[k]:e.target.value});
+});
+[0,1,2].forEach(p=>$("n"+p).addEventListener("change",e=>{
+ noms=[...noms];noms[p]=e.target.value.trim()||"Serveur "+(p+1);
+ saisir("equipe",{noms});
+}));
+$("etat").onclick=()=>[...echecs].forEach(k=>db?envoyer(k):saisir(k,val(k)));
+$("mois").addEventListener("click",e=>{if(e.target.dataset.m!=null){m=+e.target.dataset.m;suivre()}});
+$("pdf").onclick=async()=>{
+ const info=t=>$("etat").textContent=t;
+ if(attendus.size||Object.keys(attente).length||echecs.size){info("Attendez le chargement et l’enregistrement avant de créer le PDF.");return}
+ try{
+  const doc=new window.jspdf.jsPDF(),titre="Planning de salle - "+MOIS[m]+" "+an;
+  doc.setFontSize(15);doc.text(titre,14,14);
+  let y=20;
+  semaines().forEach(w=>{
+   const tot=[0,0,0];
+   const lignes=w.map((d,i)=>[JOURS[i]+" "+d.getDate()+"/"+(d.getMonth()+1),...[0,1,2].map(p=>["midi","soir"].map(s=>{
+    if(s==="midi"&&!JOURS_MIDI.includes(i))return"";
+    const c=val(iso(d)+"_"+s+"_"+p),x=duree(c);tot[p]+=x;
+    return x?(s==="midi"?"Midi ":"Soir ")+hm(+c.d)+" - "+hm(+c.f):"";
+   }).filter(Boolean).join("\n")||"Repos")]);
+   doc.autoTable({startY:y,head:[["Jour",...noms]],body:lignes,foot:[["Cumul semaine",...tot.map(x=>x?fmt(x):"0 h")]],theme:"grid",pageBreak:"avoid",showFoot:"lastPage",styles:{fontSize:8,cellPadding:1.2},headStyles:{fillColor:[31,77,67]},footStyles:{fillColor:[230,236,234],textColor:20},columnStyles:{0:{cellWidth:32}}});
+   y=doc.lastAutoTable.finalY+4;
+  });
+  const filename="planning-"+an+"-"+String(m+1).padStart(2,"0")+".pdf";
+  if(!window.claude){doc.save(filename);return}
+  const dl=await window.claude.use("downloads");
+  if(!dl){info("Le téléchargement n’est pas disponible dans cette vue.");return}
+  await dl.save({filename,data:doc.output("blob")});
+ }catch(e){info("Le PDF n’a pas été téléchargé. Réessayez.")}
+};
+$("moins").onclick=()=>{an--;suivre()};
+$("plus").onclick=()=>{an++;suivre()};
+(async()=>{
+ attendus.add("init");rendre();etat();
+ try{db=window.claude?await window.claude.use("db"):null}catch(e){db=null}
+ attendus.clear();
+ if(!db){const x=local.lire();Object.assign(cases,x.cases);for(const[d,o]of Object.entries(x.data||{}))for(const[f,v]of Object.entries(o))cases[d+"_"+f]=cases[d+"_"+f]||v;if(x.noms)noms=x.noms}
+ suivre();
+})();
+</script></body></html>
